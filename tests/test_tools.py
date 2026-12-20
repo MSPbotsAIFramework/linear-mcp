@@ -16,6 +16,11 @@ from linear_mcp.linear_client import DEFAULT_BASE_URL, LinearError
 from linear_mcp.server import create_mcp_server
 
 EXPECTED_REQUIRED: dict[str, set[str]] = {
+    "linear_get_team": {"id"},
+    "linear_get_user": {"id"},
+    "linear_get_project": {"id"},
+    "linear_get_label": {"id"},
+    "linear_get_workflow_state": {"id", "team_id"},
     "linear_list_teams": set(),
     "linear_list_workflow_states": set(),
     "linear_list_labels": set(),
@@ -29,6 +34,11 @@ EXPECTED_REQUIRED: dict[str, set[str]] = {
 }
 
 READ_ONLY_TOOLS = {
+    "linear_get_team",
+    "linear_get_user",
+    "linear_get_project",
+    "linear_get_label",
+    "linear_get_workflow_state",
     "linear_list_teams",
     "linear_list_workflow_states",
     "linear_list_labels",
@@ -56,7 +66,7 @@ async def test_tools_list_snapshot():
     tools = await mcp.list_tools()
     names = {t.name for t in tools}
     assert names == set(EXPECTED_REQUIRED), f"unexpected tool set: {names}"
-    assert len(tools) == 10
+    assert len(tools) == 15
 
 
 @pytest.mark.asyncio
@@ -349,3 +359,47 @@ async def test_update_issue_invalid_priority_returns_invalid_argument():
     """TC15 (AC7, edge/invalid enum) — validated before any HTTP call."""
     result = await _call("linear_update_issue", issue_id="ENG-1", priority=99)
     assert result["error"]["code"] == "invalid_argument"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resource,root", [
+    ("team", "team"), ("project", "project"), ("user", "user"),
+    ("label", "issueLabel"), ("workflow_state", "workflowState"),
+])
+@respx.mock
+async def test_fixed_reads(resource, root):
+    identifier = "00000000-0000-1234-0000-000000000001"
+    public = {"id": identifier, "name": "summary"}
+    route = respx.post(DEFAULT_BASE_URL).mock(return_value=httpx.Response(
+        200, json={"data": {root: {**public, "email": "private", "secret": "hidden", "team": {"id": identifier}, "archivedAt": None}}}
+    ))
+    extra = {"team_id": identifier} if resource == "workflow_state" else {}
+    result = await _call("linear_get_" + resource, id=identifier, **extra)
+    assert result == public
+    body = json.loads(route.calls[0].request.content)
+    assert body["variables"] == {"id": identifier}
+    assert root + "(id: $id)" in body["query"]
+    assert identifier not in body["query"]
+    assert "email" not in body["query"]
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_fixed_read_response_identity():
+    respx.post(DEFAULT_BASE_URL).mock(return_value=httpx.Response(
+        200, json={"data": {"team": {"id": "other", "name": "private"}}}
+    ))
+    result = await _call("linear_get_team", id="00000000-0000-1234-0000-000000000001")
+    assert result["error"]["code"] == "not_found"
+    assert "private" not in str(result)
+
+
+@pytest.mark.asyncio
+@respx.mock
+@pytest.mark.parametrize("archived,wrong_team", [(None, True), ("2026-01-01", False)])
+async def test_workflow_state_visibility(archived, wrong_team):
+    identifier = "00000000-0000-1234-0000-000000000001"
+    state = {"id": identifier, "archivedAt": archived, "team": {"id": "other" if wrong_team else identifier}}
+    respx.post(DEFAULT_BASE_URL).mock(return_value=httpx.Response(200, json={"data": {"workflowState": state}}))
+    result = await _call("linear_get_workflow_state", id=identifier, team_id=identifier)
+    assert result["error"]["code"] == "not_found"
