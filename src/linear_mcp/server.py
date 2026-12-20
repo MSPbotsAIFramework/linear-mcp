@@ -127,7 +127,7 @@ def create_mcp_server(settings: Settings) -> FastMCP:
         # Graceful degradation: register only a diagnostic tool when no
         # credentials (stdio transport only — HTTP/gateway transport always
         # has_credentials=True).
-        @mcp.tool()
+        @mcp.tool(annotations={"readOnlyHint": True})
         async def linear_test_connection() -> str:
             """Test Linear connection. Shows config requirements when credentials are missing."""
             return (

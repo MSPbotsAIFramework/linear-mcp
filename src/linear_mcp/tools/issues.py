@@ -161,7 +161,7 @@ def register(mcp: FastMCP, client_factory: Callable[[], LinearClient | None]) ->
             )
         return dump_json_capped(project_issue(issue))
 
-    @mcp.tool()
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False))
     async def linear_create_issue(
         team_id: Annotated[
             str | None, Field(description="Team the new issue belongs to (required).")
@@ -217,7 +217,7 @@ def register(mcp: FastMCP, client_factory: Callable[[], LinearClient | None]) ->
             )
         return dump_json_capped(result.get("issue") or {})
 
-    @mcp.tool(annotations=ToolAnnotations(idempotentHint=True))
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True))
     async def linear_update_issue(
         issue_id: Annotated[
             str | None, Field(description="Issue id or identifier to update (required).")

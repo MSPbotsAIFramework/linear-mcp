@@ -19,7 +19,7 @@ mutation CreateComment($input: CommentCreateInput!) {
 
 
 def register(mcp: FastMCP, client_factory: Callable[[], LinearClient | None]) -> None:
-    @mcp.tool()
+    @mcp.tool(annotations={"readOnlyHint": False})
     async def linear_create_comment(
         issue_id: Annotated[
             str | None, Field(description="Issue id or identifier to comment on (required).")
