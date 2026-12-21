@@ -99,6 +99,18 @@ class LinearClient:
             "Content-Type": "application/json",
         }
 
+    async def priority_dictionary(self, query: str) -> dict:
+        """Use a fresh cookie jar and one request to the official GraphQL endpoint."""
+        if self._base_url != DEFAULT_BASE_URL or not self._api_key.strip():
+            raise ValueError
+        async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=_TIMEOUT) as http:
+            response = await http.post(DEFAULT_BASE_URL, headers=self._headers(), json={"query": query})
+            response.raise_for_status()
+            body = response.json()
+            if response.status_code != 200 or body.get("errors") or "error" in body:
+                raise ValueError
+            return body["data"]
+
     async def execute(self, query: str, variables: dict | None = None) -> Any:
         """Run one GraphQL query/mutation. Returns the `data` field.
 

@@ -144,7 +144,7 @@ def create_mcp_server(settings: Settings) -> FastMCP:
         )
         return mcp
 
-    from .tools import comments, issues, labels, projects, reviewed, search, teams, users, workflow_states
+    from .tools import comments, priority, issues, labels, projects, reviewed, search, teams, users, workflow_states
 
     teams.register(mcp, client_factory)
     workflow_states.register(mcp, client_factory)
@@ -155,5 +155,6 @@ def create_mcp_server(settings: Settings) -> FastMCP:
     comments.register(mcp, client_factory)
     reviewed.register(mcp, client_factory)
     search.register(mcp, client_factory)
+    priority.register(mcp, client_factory)
 
     return mcp

@@ -16,6 +16,7 @@ from linear_mcp.linear_client import DEFAULT_BASE_URL, LinearError
 from linear_mcp.server import create_mcp_server
 
 EXPECTED_REQUIRED: dict[str, set[str]] = {
+    "linear_list_issue_priorities": set(),
     "linear_search_issues": {"term"}, "linear_search_projects": {"term"},
     "linear_get_team": {"id"},
     "linear_get_user": {"id"},
@@ -35,6 +36,7 @@ EXPECTED_REQUIRED: dict[str, set[str]] = {
 }
 
 READ_ONLY_TOOLS = {
+    "linear_list_issue_priorities",
     "linear_search_issues", "linear_search_projects",
     "linear_get_team",
     "linear_get_user",
@@ -68,7 +70,7 @@ async def test_tools_list_snapshot():
     tools = await mcp.list_tools()
     names = {t.name for t in tools}
     assert names == set(EXPECTED_REQUIRED), f"unexpected tool set: {names}"
-    assert len(tools) == 17
+    assert len(tools) == 18
 
 
 @pytest.mark.asyncio
