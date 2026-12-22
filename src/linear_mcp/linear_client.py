@@ -111,13 +111,16 @@ class LinearClient:
                 raise ValueError
             return body["data"]
 
-    async def execute(self, query: str, variables: dict | None = None) -> Any:
+    async def execute(self, query: str, variables: dict | None = None, write: bool = False) -> Any:
         """Run one GraphQL query/mutation. Returns the `data` field.
 
         Raises LinearError on any condition described in the tech design's
         error table: unauthorized / not_found (caller's own responsibility
         for "found but null") / invalid_argument / rate_limited /
         upstream_error.
+
+        write=True (mutations): retried on rate limiting (429 / RATELIMITED) only; a 5xx or
+        a network failure is never retried because the change may already have been applied.
         """
         client = _get_http_client()
         url = self._base_url
@@ -131,17 +134,17 @@ class LinearClient:
                 resp = await client.post(url, headers=headers, json=body)
             except httpx.RequestError as e:
                 last_exc = e
-                if attempt < _MAX_RETRIES:
+                if attempt < _MAX_RETRIES and not write:
                     await asyncio.sleep(min(2**attempt, _MAX_BACKOFF_SECONDS))
                     continue
                 raise LinearError(
-                    "upstream_error", f"{e or type(e).__name__} (url={url})", True
+                    "upstream_error", f"{e or type(e).__name__} (url={url})", not write
                 ) from e
 
             if resp.status_code == 429 and attempt < _MAX_RETRIES:
                 await asyncio.sleep(self._retry_delay(resp, attempt))
                 continue
-            if resp.status_code >= 500 and attempt < _MAX_RETRIES:
+            if resp.status_code >= 500 and attempt < _MAX_RETRIES and not write:
                 await asyncio.sleep(self._retry_delay(resp, attempt))
                 continue
             break

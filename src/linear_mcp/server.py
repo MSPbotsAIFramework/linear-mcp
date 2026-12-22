@@ -105,8 +105,12 @@ SERVICE_INSTRUCTIONS = (
 )
 
 
-def create_mcp_server(settings: Settings) -> FastMCP:
-    """Build the FastMCP server instance and register all tools."""
+def create_mcp_server(settings: Settings, check_grant=None) -> FastMCP:
+    """Build the FastMCP server instance and register all tools.
+
+    check_grant(tool_name) -> bool is the single grant gate for the schema-generated tools
+    (all off by default: without it none of them is registered).
+    """
     # Container runs behind mcp-gateway on an internal network, which
     # forwards requests with a Host header that isn't localhost. The MCP
     # SDK's DNS-rebinding protection (a browser-oriented safeguard) would
@@ -156,5 +160,9 @@ def create_mcp_server(settings: Settings) -> FastMCP:
     reviewed.register(mcp, client_factory)
     search.register(mcp, client_factory)
     priority.register(mcp, client_factory)
+
+    from .tools import generated
+
+    generated.register(mcp, client_factory, check_grant=check_grant)
 
     return mcp
