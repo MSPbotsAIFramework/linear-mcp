@@ -173,3 +173,21 @@ async def test_graphql_rate_limit_inside_http_200_retried_for_writes():
     with _Mock(lambda n, r: (200, rl if n == 1 else ok)) as mock:
         out = json.loads(_text(await _app().call_tool("linear_issue_create", _args(op))))
     assert out == {"result": {"success": True}} and len(mock.calls) == 2
+
+
+_FORBIDDEN = __import__("re").compile(r"secret|token|password|apikey|signingkey|hash|calend|uploadurl|csvfileurl|authsettings|securitysettings", __import__("re").I)
+
+
+def test_selections_never_return_credential_like_fields():
+    """Return selections must not contain secrets, bearer-style hashes/signed or private links, or sign-in/security config blobs."""
+    import re
+    for typ, sel in SELECTIONS.items():
+        bad = [w for w in re.findall(r"[A-Za-z_]+", sel) if _FORBIDDEN.search(w)]
+        assert not bad, (typ, bad)
+
+
+def test_credential_argument_operations_are_not_plain_read_or_write():
+    """Operations that take a third-party token as an argument: queries are restricted_read, mutations high_risk."""
+    assert BY["linear_issue_import_jql_check"]["cls"] == "restricted_read"
+    for n in ("linear_issue_import_create_jira", "linear_issue_import_create_csvjira", "linear_issue_import_create_asana", "linear_issue_import_create_clubhouse"):
+        assert BY[n]["cls"] == "high_risk", n
