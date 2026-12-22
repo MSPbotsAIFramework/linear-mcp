@@ -1,8 +1,8 @@
 """Registrar for the tools generated from the public Linear GraphQL schema (see generated_ops.py).
 
-One tool per Query / Mutation root field. Every generated tool (reads included) is NOT registered at all
-unless the server passes a check_grant callable (the grant gate); all carry _meta.requiresExplicitGrant=true and
-refuse to run unless check_grant(tool_name) is True. write / high_risk tools additionally need confirm=true.
+One tool per Query / Mutation root field. Every generated tool is shipped switched off: it carries _meta.requiresExplicitGrant=true and is listed and run only
+for requests that ask for it (explicit.py). Without a check_grant callable none is registered at all.
+write / high_risk tools additionally need confirm=true.
 The GraphQL document is built from constants only; user input travels in GraphQL variables.
 Writes are never retried except on rate limiting (the client retries 429 / RATELIMITED only for them).
 """
@@ -15,10 +15,14 @@ from pydantic import Field
 
 from ..linear_client import LinearError
 from .generated_ops import OPS, SELECTIONS
+from . import explicit
 
 MAX_CHARS = 24000
 MAX_ITEMS = 50
 MAX_STR = 600
+# Classes that are registered at all. The header that opens gated tools can be set by any caller (explicit.py), so it is
+# no protection for tools that change data or return secrets: those stay out until something stronger decides (T-725).
+SERVED = ("read",)
 _PY = {"string": str, "integer": int, "number": float, "boolean": bool, "object": dict[str, Any], "any": Any}
 
 
@@ -129,15 +133,16 @@ def _build_fn(op, client_factory, check_grant):
     return fn
 
 
-def register(mcp, client_factory, *, check_grant=None, existing=()):
+def register(mcp, client_factory, *, check_grant=None, existing=(), served=SERVED):
     for op in OPS:
-        if op["name"] in existing or check_grant is None:
+        if op["name"] in existing or check_grant is None or op["cls"] not in served:
             continue  # all generated tools (reads too) are only registered behind the grant gate
         meta = {"category": "generated", "tags": ["generated", op["cls"]], "requiresExplicitGrant": True,
                 "operationId": ("Query." if op["kind"] == "query" else "Mutation.") + op["field"]}
-        note = {"read": " [needs explicit grant]", "restricted_read": " [restricted read: needs explicit grant]",
-                "write": " [write: needs explicit grant + confirm=true]",
-                "high_risk": " [high risk: needs explicit grant + confirm=true]"}[op["cls"]]
+        note = {"read": "", "restricted_read": " [sensitive data]", "write": " [write: needs confirm=true]",
+                "high_risk": " [high risk: needs confirm=true]"}[op["cls"]]
         mcp.add_tool(_build_fn(op, client_factory, check_grant), name=op["name"],
                      description=(op["summary"] or op["name"]) + f" (GraphQL {op['kind']} {op['field']})" + note,
                      annotations=_ann(op), meta=meta)
+    if check_grant is not None:
+        explicit.install(mcp, [op["name"] for op in OPS if op["name"] not in existing and op["cls"] in served])
