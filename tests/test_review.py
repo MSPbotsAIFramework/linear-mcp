@@ -153,7 +153,69 @@ async def test_default_served_classes_and_manifest_size():
     app = FastMCP("t")
     G.register(app, lambda: LinearClient("k"), check_grant=lambda n: True)
     tools = await app.list_tools()
-    served = {o["name"] for o in OPS if o["cls"] == "read"}
+    served = {o["name"] for o in OPS if o["name"] not in G.NEVER_SERVED}
     assert {t.name for t in tools} == served
+    assert all(t.meta["requiresExplicitGrant"] is True for t in tools)
     assert BY["linear_issue_import_check_csv"]["cls"] == "restricted_read"
-    assert len(json.dumps([t.model_dump(mode="json") for t in tools])) < 1_000_000
+    assert len(json.dumps([t.model_dump(mode="json") for t in tools])) < 3_000_000
+
+
+SECRET_TOOLS = {"linear_integration_git_hub_enterprise_server_connect": "webhookSecret", "linear_webhook_create": "secret", "linear_integration_gitlab_connect": "webhookSecret",
+                "linear_integration_github_commit_create": "webhookSecret"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name,key", sorted(SECRET_TOOLS.items()))
+async def test_secret_is_returned_only_by_its_own_tool(name, key):
+    op = BY[name]
+    assert key in G.document(op)
+    app = _app()
+    tool = next(t for t in await app.list_tools() if t.name == name)
+    assert tool.description.startswith("Returns a secret in plain text")
+    body = {"success": True, "webhookSecret": "S3CRET", "webhook": {"id": "w", "secret": "S3CRET"}}
+    with _Mock(lambda n, r: (200, {"data": {op["field"]: body}})):
+        out = _text(await app.call_tool(name, _args(op)))
+    assert "S3CRET" in out
+    for other in OPS:
+        if other["name"] != name:
+            assert key not in G.document(other) or other["name"] in SECRET_TOOLS
+
+
+@pytest.mark.asyncio
+async def test_other_tools_strip_secret():
+    op = BY["linear_webhook_update"]
+    with _Mock(lambda n, r: (200, {"data": {op["field"]: {"success": True, "webhook": {"id": "w", "secret": "S3CRET"}}}})):
+        out = _text(await _app().call_tool(op["name"], _args(op)))
+    assert "S3CRET" not in out
+
+
+def test_unarchive_and_cancel_are_not_destructive_but_archive_is():
+    for n in ("linear_issue_unarchive", "linear_organization_cancel_delete", "linear_organization_delete_challenge", "linear_webhook_create"):
+        assert not G._destructive(BY[n]), n
+    for n in ("linear_issue_archive", "linear_webhook_delete", "linear_notification_archive_all", "linear_issue_remove_label"):
+        assert G._destructive(BY[n]), n
+
+
+@pytest.mark.asyncio
+async def test_write_graphql_error_with_unknown_code_is_unknown_outcome():
+    op = BY["linear_webhook_delete"]
+    body = {"errors": [{"message": "Internal server error", "extensions": {"code": "INTERNAL_SERVER_ERROR"}}], "data": None}
+    with _Mock(lambda n, r: (200, body)):
+        out = _text(await _app().call_tool(op["name"], _args(op)))
+    assert "may already have been made" in out and "\"retryable\": false" in out
+
+
+def test_error_echo_fields_are_withheld_and_ghes_secret_is_exposed():
+    assert G.withheld("errorRequest") and G.withheld("errorResponseHeaders") and G.withheld("errorResponseBody")
+    assert "webhookSecret" in G.document(BY["linear_integration_git_hub_enterprise_server_connect"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code,expect", [("INTERNAL_SERVER_ERROR", "may already have been made"), ("NOT_FOUND", "Entity not found")])
+async def test_error_after_rate_limit_in_200_is_reported_not_retried(code, expect):
+    op = BY["linear_webhook_delete"]
+    seq = iter([{"errors": [{"message": "slow", "extensions": {"code": "RATELIMITED"}}]},
+                {"errors": [{"message": "Entity not found", "extensions": {"code": code}}]}] * 3)
+    with _Mock(lambda n, r: (200, next(seq))) as m:
+        out = _text(await _app().call_tool(op["name"], _args(op)))
+    assert expect in out and "Not executed" not in out and len(m.calls) == 2

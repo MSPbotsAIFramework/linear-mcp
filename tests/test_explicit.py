@@ -24,9 +24,12 @@ def BUILD(check):
 ENTRY_MODULE, ENTRY_NAME = entry, "create_mcp_server"
 ENTRY_RUN = entry.main
 
+from linear_mcp.tools import generated as G
+
 OPEN = {explicit.HEADER: "1"}
 READS = [op for op in OPS if op["cls"] == "read"]
-NOT_SERVED = [op for op in OPS if op["cls"] in ("write", "high_risk", "restricted_read")]
+NOT_SERVED = [op for op in OPS if op["name"] in G.NEVER_SERVED]
+ALL = [op for op in OPS if op["name"] not in G.NEVER_SERVED]
 
 
 def _val(p):
@@ -107,7 +110,7 @@ def test_the_header_adds_only_the_read_tools_and_marks_them(rpc):
     before = tools(rpc("tools/list"))
     after = tools(rpc("tools/list", headers=OPEN))
     new = set(after) - set(before)
-    assert new == {op["name"] for op in READS}
+    assert new == {op["name"] for op in ALL}
     assert all(after[n]["_meta"][explicit.MARK] is True for n in new)
     assert {n: after[n] for n in before} == before  # tools in use are listed exactly as before
     assert tools(rpc("tools/list")) == before  # nothing sticks between requests
@@ -127,12 +130,17 @@ def test_a_new_tool_runs_with_the_header(rpc):
     assert rpc.sent and rpc.sent[-1].method == "POST"  # one GraphQL request reached the vendor
 
 
-def test_the_header_does_not_open_writes_high_risk_or_restricted_reads(rpc):
+def test_all_classes_are_listed_only_with_the_header_and_marked(rpc):
+    plain = tools(rpc("tools/list"))
     listed = tools(rpc("tools/list", headers=OPEN))
+    assert {op["name"] for op in ALL} <= set(listed)
+    assert not ({op["name"] for op in ALL} & set(plain))
     assert not ({op["name"] for op in NOT_SERVED} & set(listed))
-    for op in NOT_SERVED:
-        res = rpc("tools/call", {"name": op["name"], "arguments": _args(op, confirm=True)}, OPEN)
-        assert res["isError"], op["name"]
+    for op in ALL:
+        assert listed[op["name"]]["_meta"][explicit.MARK] is True, op["name"]
+    for op in [o for o in ALL if o["cls"] != "read"][:20]:
+        res = rpc("tools/call", {"name": op["name"], "arguments": _args(op)})
+        assert res["isError"] and "Unknown tool" in res["content"][0]["text"]
     assert not rpc.sent
 
 

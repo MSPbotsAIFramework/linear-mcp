@@ -78,6 +78,12 @@ def _classify_graphql_error(err: dict) -> tuple[str, bool]:
     return "upstream_error", True
 
 
+def _unclear(err) -> bool:
+    """A GraphQL error that does not say the change was refused (server fault or no code)."""
+    code = ((err.get("extensions") or {}).get("code") or "").upper() if isinstance(err, dict) else ""
+    return code in ("", "INTERNAL_SERVER_ERROR", "INTERNAL_ERROR", "UNKNOWN", "SERVICE_UNAVAILABLE", "TIMEOUT", "BAD_GATEWAY", "GATEWAY_TIMEOUT")
+
+
 class LinearClient:
     """Async httpx client wrapping Linear's GraphQL API.
 
@@ -176,12 +182,24 @@ class LinearClient:
                 for attempt in range(_MAX_RETRIES):
                     await asyncio.sleep(min(2**attempt, _MAX_BACKOFF_SECONDS))
                     retry_resp = await client.post(url, headers=headers, json=body)
+                    if retry_resp.status_code != 200:
+                        if retry_resp.status_code == 429:
+                            continue
+                        code2, retryable2 = _classify_status(retry_resp.status_code)
+                        raise LinearError(code2, self._error_message(retry_resp), retryable2, status=retry_resp.status_code,
+                                          unknown=write and (retry_resp.status_code >= 500 or 300 <= retry_resp.status_code < 400))
                     retry_payload = self._parse_body(retry_resp)
                     retry_errors = (
                         retry_payload.get("errors") if isinstance(retry_payload, dict) else None
                     )
                     if not retry_errors:
                         return retry_payload.get("data")
+                    e0 = retry_errors[0] if isinstance(retry_errors, list) and retry_errors else {}
+                    e0 = e0 if isinstance(e0, dict) else {}
+                    c2, r2 = _classify_graphql_error(e0)
+                    if c2 != "rate_limited":
+                        raise LinearError(c2, e0.get("message", "Linear GraphQL error"), r2,
+                                          unknown=write and c2 == "upstream_error" and _unclear(e0))
                 raise LinearError(
                     "rate_limited",
                     first.get("message", "Linear API rate limit exceeded")
@@ -194,7 +212,7 @@ class LinearClient:
                 if isinstance(first, dict)
                 else str(first)
             )
-            raise LinearError(code, message, retryable)
+            raise LinearError(code, message, retryable, unknown=write and code == "upstream_error" and _unclear(first))
 
         return payload.get("data") if isinstance(payload, dict) else None
 
