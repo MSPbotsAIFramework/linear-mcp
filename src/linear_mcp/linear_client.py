@@ -42,10 +42,13 @@ def _get_http_client() -> httpx.AsyncClient:
 
 
 class LinearError(Exception):
-    def __init__(self, code: str, message: str, retryable: bool):
+    def __init__(self, code: str, message: str, retryable: bool, status: int | None = None, unknown: bool = False):
         self.code = code
         self.message = message
         self.retryable = retryable
+        self.status = status
+        # True when a write may already have been applied (timeout, disconnect, 5xx, redirect)
+        self.unknown = unknown
         super().__init__(f"Linear API error [{code}]: {message}")
 
     def to_envelope(self, **details: Any) -> str:
@@ -138,7 +141,7 @@ class LinearClient:
                     await asyncio.sleep(min(2**attempt, _MAX_BACKOFF_SECONDS))
                     continue
                 raise LinearError(
-                    "upstream_error", f"{e or type(e).__name__} (url={url})", not write
+                    "upstream_error", f"{e or type(e).__name__} (url={url})", not write, unknown=write
                 ) from e
 
             if resp.status_code == 429 and attempt < _MAX_RETRIES:
@@ -156,7 +159,10 @@ class LinearClient:
 
         if resp.status_code != 200:
             code, retryable = _classify_status(resp.status_code)
-            raise LinearError(code, self._error_message(resp), retryable)
+            raise LinearError(
+                code, self._error_message(resp), retryable, status=resp.status_code,
+                unknown=write and (resp.status_code >= 500 or 300 <= resp.status_code < 400),
+            )
 
         payload = self._parse_body(resp)
         errors = payload.get("errors") if isinstance(payload, dict) else None

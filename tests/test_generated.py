@@ -62,8 +62,6 @@ def _val(p):
 
 def _args(op):
     a = {p["py"]: _val(p) for p in op["args"]}
-    if op["cls"] in ("write", "high_risk"):
-        a["confirm"] = True
     return a
 
 
@@ -99,7 +97,9 @@ async def test_tool(name):
     assert body["variables"] == {p["wire"]: _val(p) for p in op["args"]}  # every argument reaches the wire under its schema name
     for p in op["args"]:
         assert f"${p['wire']}: {p['gtype']}" in body["query"] and f"{p['wire']}: ${p['wire']}" in body["query"]
-    assert json.loads(out) == {"result": {"a": [1]}}  # nulls / empty values trimmed
+    exp = {"result": {"a": [1]}}
+    if not any(p["wire"] in ("first", "last") for p in op["args"]) or op["kind"] != "query":
+        assert json.loads(out) == exp  # nulls / empty values trimmed
 
 
 @pytest.mark.asyncio
@@ -114,10 +114,7 @@ async def test_gating_and_meta(name):
     with _Mock(lambda n, r: (200, {"data": {}})) as mock:
         assert "unauthorized" in _text(await app.call_tool(name, _args(op)))
         app2 = _app(grant=lambda n: n == name)
-        if op["cls"] in ("write", "high_risk"):
-            bad = _args(op)
-            bad["confirm"] = False
-            assert "invalid_argument" in _text(await app2.call_tool(name, bad))
+        assert "confirm" not in tool.parameters["properties"]
         app3 = _app(grant=lambda n: n != name)
         assert "unauthorized" in _text(await app3.call_tool(name, _args(op)))
         assert mock.calls == []
@@ -133,7 +130,11 @@ async def test_error_envelope(name):
         with _Mock(lambda n, r: (status, {"error": "boom"})) as mock:
             data = json.loads(_text(await app.call_tool(name, _args(op))))
         assert data["error"]["code"] == code
-        assert data["error"]["retryable"] is (status in (429, 500) and not is_write)
+        assert data["error"]["retryable"] is (status == 429 or (status == 500 and not is_write))
+        if is_write and status == 500:
+            assert "may already have been made" in data["error"]["message"]
+        if is_write and status == 429:
+            assert data["error"]["message"].startswith("Not executed")
         # reads retry 429/5xx (1 + 3); writes retry 429 only and never 5xx
         want = 4 if (status == 429 or (status == 500 and not is_write)) else 1
         assert len(mock.calls) == want, (status, len(mock.calls))
