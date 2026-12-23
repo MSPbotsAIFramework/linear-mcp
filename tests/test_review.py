@@ -183,6 +183,19 @@ async def test_secret_is_returned_only_by_its_own_tool(name, key):
 
 
 @pytest.mark.asyncio
+async def test_secret_tool_string_not_cut_but_normal_tool_is():
+    op = BY["linear_webhook_create"]
+    tok = "T" * 2500
+    with _Mock(lambda n, r: (200, {"data": {op["field"]: {"success": True, "webhook": {"id": "w", "secret": tok}}}})):
+        out = _text(await _app().call_tool(op["name"], _args(op)))
+    assert tok in out
+    op = BY["linear_webhook_update"]
+    with _Mock(lambda n, r: (200, {"data": {op["field"]: {"success": True, "webhook": {"id": "w", "label": "L" * 2500}}}})):
+        out = _text(await _app().call_tool(op["name"], _args(op)))
+    assert "L" * 2500 not in out and "L" * 600 in out
+
+
+@pytest.mark.asyncio
 async def test_other_tools_strip_secret():
     op = BY["linear_webhook_update"]
     with _Mock(lambda n, r: (200, {"data": {op["field"]: {"success": True, "webhook": {"id": "w", "secret": "S3CRET"}}}})):
