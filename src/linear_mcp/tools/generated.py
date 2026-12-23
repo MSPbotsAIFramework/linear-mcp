@@ -66,31 +66,31 @@ def error_envelope(code: str, message: str, retryable: bool = False) -> str:
     return json.dumps({"error": {"code": code, "message": message[:400], "retryable": retryable}}, ensure_ascii=False)
 
 
-def slim(o: Any, keep: str = "") -> Any:
+def slim(o: Any, keep: str = "", cap: bool = True) -> Any:
     """Drop withheld and empty values, cap long strings and lists so responses stay small."""
     if isinstance(o, dict):
         out = {}
         for k, v in o.items():
             if k != "__typename" and k != keep and withheld(k):
                 continue
-            v = slim(v, keep)
+            v = slim(v, keep, cap)
             if v is None or v == "" or v == [] or v == {}:
                 continue
             out[k] = v
         return out
     if isinstance(o, list):
-        items = [slim(v, keep) for v in o[:MAX_ITEMS]]
+        items = [slim(v, keep, cap) for v in o[:MAX_ITEMS]]
         if len(o) > MAX_ITEMS:
             items.append({"_truncated": f"{len(o) - MAX_ITEMS} more items omitted"})
         return items
-    if isinstance(o, str) and len(o) > MAX_STR:
+    if cap and isinstance(o, str) and len(o) > MAX_STR:
         return o[:MAX_STR] + "…"
     return o
 
 
-def render(data: Any, keep: str = "") -> str:
+def render(data: Any, keep: str = "", cap: bool = True) -> str:
     """JSON text of a trimmed result. A connection that does not fit says how to fetch it in smaller pages."""
-    data = slim(data, keep)
+    data = slim(data, keep, cap)
     text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     if len(text) <= MAX_CHARS:
         return text
@@ -231,7 +231,7 @@ def _build_fn(op, client_factory, check_grant):
                 return error_envelope("rate_limited", "Not executed: Linear rate limit reached. Wait a moment, then the same call can be sent again.", True)
             if is_write and e.unknown and e.data is not None:
                 return json.dumps({"error": {"code": "upstream_error", "message": e.message[:400], "retryable": False},
-                                   "data": slim(e.data, SECRET_OPS[op["name"]][2] if op["name"] in SECRET_OPS else "")}, ensure_ascii=False)
+                                   "data": slim(e.data, SECRET_OPS[op["name"]][2] if op["name"] in SECRET_OPS else "", cap=op["name"] not in SECRET_OPS)}, ensure_ascii=False)
             if is_write and e.unknown:
                 return error_envelope("upstream_error", "The change may already have been made. Check in Linear before sending it again.", False)
             return error_envelope(e.code, e.message, e.retryable and not is_write)
@@ -244,7 +244,7 @@ def _build_fn(op, client_factory, check_grant):
         result = data.get(op["field"]) if isinstance(data, dict) else data
         if result is None and is_write:
             return error_envelope("upstream_error", "Linear answered without a result. The change may already have been made. Check in Linear before sending it again.", False)
-        return render({"result": with_paging(result)}, SECRET_OPS[op["name"]][2] if op["name"] in SECRET_OPS else "")
+        return render({"result": with_paging(result)}, SECRET_OPS[op["name"]][2] if op["name"] in SECRET_OPS else "", cap=op["name"] not in SECRET_OPS)
 
     fn.__signature__ = inspect.Signature(sig, return_annotation=str)
     fn.__annotations__ = {q.name: q.annotation for q in sig} | {"return": str}
