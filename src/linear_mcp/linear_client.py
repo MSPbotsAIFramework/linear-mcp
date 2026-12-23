@@ -171,6 +171,7 @@ class LinearClient:
             )
 
         payload = self._parse_body(resp)
+        self._check_write_body(payload, write)
         errors = payload.get("errors") if isinstance(payload, dict) else None
         if errors:
             first = errors[0] if isinstance(errors, list) and errors else {"message": str(errors)}
@@ -189,6 +190,7 @@ class LinearClient:
                         raise LinearError(code2, self._error_message(retry_resp), retryable2, status=retry_resp.status_code,
                                           unknown=write and (retry_resp.status_code >= 500 or 300 <= retry_resp.status_code < 400))
                     retry_payload = self._parse_body(retry_resp)
+                    self._check_write_body(retry_payload, write)
                     retry_errors = (
                         retry_payload.get("errors") if isinstance(retry_payload, dict) else None
                     )
@@ -240,6 +242,12 @@ class LinearClient:
             return resp.json()
         except ValueError:
             return {"raw_response": resp.text}
+
+    @staticmethod
+    def _check_write_body(payload: Any, write: bool) -> None:
+        # A 200 that is not JSON confirms nothing: the mutation may have been applied.
+        if write and isinstance(payload, dict) and set(payload) == {"raw_response"}:
+            raise LinearError("upstream_error", "Linear answered with something that is not JSON", False, unknown=True)
 
     def _error_message(self, resp: httpx.Response) -> str:
         try:

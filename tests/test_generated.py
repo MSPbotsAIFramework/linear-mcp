@@ -176,6 +176,25 @@ async def test_graphql_rate_limit_inside_http_200_retried_for_writes():
     assert out == {"result": {"success": True}} and len(mock.calls) == 2
 
 
+@pytest.mark.asyncio
+async def test_non_json_200_on_write_is_unknown_but_read_unchanged():
+    async def send(client, request, **kw):
+        await request.aread()
+        return httpx.Response(200, content=b"<html>ok</html>", headers={"Content-Type": "text/html"}, request=request)
+
+    orig = httpx.AsyncClient.send
+    httpx.AsyncClient.send = send
+    try:
+        op = BY["linear_issue_create"]
+        out = json.loads(_text(await _app().call_tool("linear_issue_create", _args(op))))
+        assert out["error"]["retryable"] is False and "may already have been made" in out["error"]["message"]
+        read = next(o for o in OPS if o["cls"] == "read")
+        out = _text(await _app().call_tool(read["name"], _args(read)))
+        assert "may already have been made" not in out
+    finally:
+        httpx.AsyncClient.send = orig
+
+
 _FORBIDDEN = __import__("re").compile(r"secret|token|password|apikey|signingkey|hash|calend|uploadurl|csvfileurl|authsettings|securitysettings", __import__("re").I)
 
 

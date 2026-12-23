@@ -236,6 +236,8 @@ def _build_fn(op, client_factory, check_grant):
             if is_write:
                 return error_envelope("upstream_error", "The change may already have been made. Check in Linear before sending it again.", False)
             return error_envelope("upstream_error", "Network error calling the Linear API.", True)
+        if is_write and isinstance(data, dict) and set(data) == {"raw_response"}:  # a 200 that is not JSON confirms nothing
+            return error_envelope("upstream_error", "Linear answered with something that is not JSON. The change may already have been made. Check in Linear before sending it again.", False)
         result = data.get(op["field"]) if isinstance(data, dict) else data
         if result is None and is_write:
             return error_envelope("upstream_error", "Linear answered without a result. The change may already have been made. Check in Linear before sending it again.", False)
