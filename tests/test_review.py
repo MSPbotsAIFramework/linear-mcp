@@ -1,5 +1,6 @@
 """Review rules for the generated Linear tools: withheld fields, paging, write-once, descriptions, default-off."""
 import json
+import re
 
 import httpx
 import pytest
@@ -219,3 +220,71 @@ async def test_error_after_rate_limit_in_200_is_reported_not_retried(code, expec
     with _Mock(lambda n, r: (200, next(seq))) as m:
         out = _text(await _app().call_tool(op["name"], _args(op)))
     assert expect in out and "Not executed" not in out and len(m.calls) == 2
+
+
+PARTIAL = {"data": {"issueCreate": {"success": True, "issue": {"id": "1"}}},
+           "errors": [{"message": "no access", "extensions": {"code": "FORBIDDEN"}}]}
+
+
+@pytest.mark.asyncio
+async def test_write_with_data_and_errors_is_unknown_outcome_with_data():
+    with _Mock(lambda n, r: (200, PARTIAL)) as m:
+        out = json.loads(_text(await _app().call_tool(WRITE, _args(BY[WRITE]))))
+    assert len(m.calls) == 1
+    assert out["error"]["code"] != "unauthorized" and out["error"]["retryable"] is False
+    assert "may already have been carried out, verify first" in out["error"]["message"]
+    assert out["data"]["issueCreate"]["issue"]["id"] == "1"
+
+
+@pytest.mark.asyncio
+async def test_write_with_null_data_and_forbidden_stays_unauthorized():
+    body = {"data": {"issueCreate": None}, "errors": PARTIAL["errors"]}
+    with _Mock(lambda n, r: (200, body)):
+        out = json.loads(_text(await _app().call_tool(WRITE, _args(BY[WRITE]))))
+    assert out["error"]["code"] == "unauthorized"
+
+
+@pytest.mark.asyncio
+async def test_write_data_and_errors_after_rate_limit_retry_is_unknown_outcome():
+    limited = {"errors": [{"message": "slow", "extensions": {"code": "RATELIMITED"}}]}
+    replies = iter([limited, PARTIAL])
+    with _Mock(lambda n, r: (200, next(replies))) as m:
+        out = json.loads(_text(await _app().call_tool(WRITE, _args(BY[WRITE]))))
+    assert len(m.calls) == 2
+    assert out["error"]["retryable"] is False and "verify first" in out["error"]["message"] and out["data"]
+
+
+@pytest.mark.asyncio
+async def test_read_with_data_and_errors_still_fails_as_before():
+    op = BY["linear_teams"]
+    body = {"data": {op["field"]: {"nodes": [{"id": "1"}]}}, "errors": PARTIAL["errors"]}
+    with _Mock(lambda n, r: (200, body)):
+        out = json.loads(_text(await _app().call_tool("linear_teams", {})))
+    assert out["error"]["code"] == "unauthorized"
+
+
+INTAKE = ["linear_email_intake_address", "linear_email_intake_addresses", "linear_email_intake_address_create",
+          "linear_email_intake_address_rotate", "linear_email_intake_address_update"]
+
+
+@pytest.mark.parametrize("name", INTAKE)
+def test_intake_address_not_selected_and_description_says_withheld(name):
+    op = BY[name]
+    doc = G.document(op)
+    assert not re.search(r"\baddress\b", doc)
+    assert "inbound email address is withheld" in G._note(op)
+
+
+def test_address_key_is_withheld_everywhere():
+    assert G.withheld("address")
+    assert json.loads(G.render({"x": {"address": "a@in.linear.app", "id": "1"}})) == {"x": {"id": "1"}}
+
+
+@pytest.mark.asyncio
+async def test_intake_tool_result_has_no_address_and_filter_cannot_name_it():
+    op = BY["linear_email_intake_address"]
+    payload = {"data": {op["field"]: {"id": "1", "address": "secret@in.linear.app", "enabled": True}}}
+    with _Mock(lambda n, r: (200, payload)):
+        out = _text(await _app().call_tool(op["name"], _args(op)))
+    assert "secret@in" not in out and '"id":"1"' in out
+    assert not [a for a in BY["linear_email_intake_addresses"]["args"] if a["wire"] in ("filter", "address") or "address" in str(a.get("enum")).lower()]

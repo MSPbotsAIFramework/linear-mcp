@@ -42,13 +42,15 @@ def _get_http_client() -> httpx.AsyncClient:
 
 
 class LinearError(Exception):
-    def __init__(self, code: str, message: str, retryable: bool, status: int | None = None, unknown: bool = False):
+    def __init__(self, code: str, message: str, retryable: bool, status: int | None = None, unknown: bool = False, data: Any = None):
         self.code = code
         self.message = message
         self.retryable = retryable
         self.status = status
         # True when a write may already have been applied (timeout, disconnect, 5xx, redirect)
         self.unknown = unknown
+        # data returned next to errors when a write may have been applied
+        self.data = data
         super().__init__(f"Linear API error [{code}]: {message}")
 
     def to_envelope(self, **details: Any) -> str:
@@ -174,6 +176,7 @@ class LinearClient:
         self._check_write_body(payload, write)
         errors = payload.get("errors") if isinstance(payload, dict) else None
         if errors:
+            self._check_partial_write(payload, write, errors)
             first = errors[0] if isinstance(errors, list) and errors else {"message": str(errors)}
             code, retryable = _classify_graphql_error(first if isinstance(first, dict) else {})
             if code == "rate_limited":
@@ -196,6 +199,7 @@ class LinearClient:
                     )
                     if not retry_errors:
                         return retry_payload.get("data")
+                    self._check_partial_write(retry_payload, write, retry_errors)
                     e0 = retry_errors[0] if isinstance(retry_errors, list) and retry_errors else {}
                     e0 = e0 if isinstance(e0, dict) else {}
                     c2, r2 = _classify_graphql_error(e0)
@@ -242,6 +246,19 @@ class LinearClient:
             return resp.json()
         except ValueError:
             return {"raw_response": resp.text}
+
+    @staticmethod
+    def _check_partial_write(payload: Any, write: bool, errors: Any) -> None:
+        # data next to errors on a mutation: the change may have been applied, so it is not a plain failure.
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if write and isinstance(data, dict) and any(v not in (None, {}, []) for v in data.values()):
+            first = errors[0] if isinstance(errors, list) and errors else None
+            detail = first.get("message") if isinstance(first, dict) else None
+            raise LinearError(
+                "upstream_error",
+                f"The change may already have been carried out, verify first. Linear also reported: {detail or 'errors'}",
+                False, unknown=True, data=data,
+            )
 
     @staticmethod
     def _check_write_body(payload: Any, write: bool) -> None:

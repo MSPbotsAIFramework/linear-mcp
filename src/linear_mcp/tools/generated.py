@@ -43,7 +43,7 @@ DROP_PATTERN = re.compile(
     r"(^|_)(cost|costs|price|prices|pricing|margin|revenue|budget|hourly_rate|billing_rate|rate_card|token|tokens|secret|secrets|password|passwd|"
     r"passphrase|credential|credentials|api_key|apikey|private_key|signing_key|access_key|hash|email|emails|email_address|phone|mobile|username|login|"
     r"command|script|trace|log|logs|request_body|error_request|error_response_body|error_response_headers|automation_params|uri_params|connection_string|published_id|custom_field|custom_fields|"
-    r"report_access\w*|external_links?\w*|url|urls|link|links)(_|$)"
+    r"address|report_access\w*|external_links?\w*|url|urls|link|links)(_|$)"
     r"|(^|_)(custom|external)_link", re.IGNORECASE)
 _KEEP = re.compile(r"cost_cent(re|er)")
 UNTESTED = True
@@ -229,6 +229,9 @@ def _build_fn(op, client_factory, check_grant):
         except LinearError as e:
             if is_write and e.code == "rate_limited":
                 return error_envelope("rate_limited", "Not executed: Linear rate limit reached. Wait a moment, then the same call can be sent again.", True)
+            if is_write and e.unknown and e.data is not None:
+                return json.dumps({"error": {"code": "upstream_error", "message": e.message[:400], "retryable": False},
+                                   "data": slim(e.data, SECRET_OPS[op["name"]][2] if op["name"] in SECRET_OPS else "")}, ensure_ascii=False)
             if is_write and e.unknown:
                 return error_envelope("upstream_error", "The change may already have been made. Check in Linear before sending it again.", False)
             return error_envelope(e.code, e.message, e.retryable and not is_write)
@@ -250,6 +253,10 @@ def _build_fn(op, client_factory, check_grant):
     return fn
 
 
+INTAKE_OPS = frozenset({"linear_email_intake_address", "linear_email_intake_addresses", "linear_email_intake_address_create",
+                        "linear_email_intake_address_rotate", "linear_email_intake_address_update"})
+
+
 def _note(op) -> str:
     note = {"read": "",
             "restricted_read": " [restricted read: may return personal data (names, titles, sessions, audit and notification content), "
@@ -260,6 +267,8 @@ def _note(op) -> str:
         note += (" [delete: removes or archives the record; cannot be undone through this connector unless a matching restore or unarchive tool exists]")
     if op["kind"] == "query" and _paged(op):
         note += f" Paged: first (max {MAX_PAGE}) and after; the result lists pageInfo.endCursor for the next page."
+    if op["name"] in INTAKE_OPS:
+        note += " [the inbound email address is withheld: anyone who knows it can create issues, so it is never returned; read it in Linear]"
     return note + _UNTESTED_NOTE
 
 

@@ -107,12 +107,12 @@ SELECTIONS = {'TeamConnection': 'nodes { activeCycle { id name } aiDiscussionSum
                        'personalUser { id name title displayName } project { id name } release { id name } sharedWith { __typename } '
                        'slugId sortOrder subDocumentSortOrder team { id name key displayName } teamPinnedResources { id } title trashed '
                        'updatedAt updatedBy { id name title displayName } url workspaceAccess } pageInfo { hasNextPage endCursor }',
- 'EmailIntakeAddress': 'address archivedAt createdAt creator { id name title displayName } customerRequestsEnabled emailAddress enabled '
+ 'EmailIntakeAddress': 'archivedAt createdAt creator { id name title displayName } customerRequestsEnabled emailAddress enabled '
                        'forwardingEmailAddress id issueCanceledAutoReply issueCanceledAutoReplyEnabled issueCompletedAutoReply '
                        'issueCompletedAutoReplyEnabled issueCreatedAutoReply issueCreatedAutoReplyEnabled lastUsedAt organization { id '
                        'name } reopenOnReply repliesEnabled senderName sesDomainIdentity { id } team { id name key displayName } template '
                        '{ id name } type updatedAt useUserNamesInReplies',
- 'EmailIntakeAddressConnection': 'nodes { address archivedAt createdAt creator { id name title displayName } customerRequestsEnabled '
+ 'EmailIntakeAddressConnection': 'nodes { archivedAt createdAt creator { id name title displayName } customerRequestsEnabled '
                                  'emailAddress enabled forwardingEmailAddress id issueCanceledAutoReply issueCanceledAutoReplyEnabled '
                                  'issueCompletedAutoReply issueCompletedAutoReplyEnabled issueCreatedAutoReply '
                                  'issueCreatedAutoReplyEnabled lastUsedAt organization { id name } reopenOnReply repliesEnabled senderName '
@@ -489,7 +489,7 @@ SELECTIONS = {'TeamConnection': 'nodes { activeCycle { id name } aiDiscussionSum
                            'personalUser { id name title displayName } project { id name } release { id name } sharedWith { __typename } '
                            'slugId sortOrder subDocumentSortOrder team { id name key displayName } teamPinnedResources { id } title '
                            'trashed updatedAt updatedBy { id name title displayName } url workspaceAccess } lastSyncId success',
- 'EmailIntakeAddressPayload': 'emailIntakeAddress { address archivedAt createdAt creator { id name title displayName } '
+ 'EmailIntakeAddressPayload': 'emailIntakeAddress { archivedAt createdAt creator { id name title displayName } '
                               'customerRequestsEnabled emailAddress enabled forwardingEmailAddress id issueCanceledAutoReply '
                               'issueCanceledAutoReplyEnabled issueCompletedAutoReply issueCompletedAutoReplyEnabled issueCreatedAutoReply '
                               'issueCreatedAutoReplyEnabled lastUsedAt organization { id name } reopenOnReply repliesEnabled senderName '
